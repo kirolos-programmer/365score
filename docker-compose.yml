@@ -1,0 +1,68 @@
+# (Owner: Member 2)
+# The whole system with one command:   docker compose up -d --build
+#
+#   postgres  -> the database (matches + match_events)            Lab 5
+#   redis     -> hot state, the event stream, pub/sub              Lab 7
+#   api       -> FastAPI (routes 1-9 + the scoreboard page)        Lab 2
+#   consumer  -> reads the Redis Stream and applies the events     Lab 7
+#
+# Lab 3-4 rules used here: one custom network for the app (containers find each other by SERVICE NAME,
+# so the API uses "redis" and "postgres" as hosts, never localhost), volumes for the data, healthchecks.
+services:
+  postgres:
+    image: postgres:16
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_USER: live
+      POSTGRES_PASSWORD: live
+      POSTGRES_DB: livescore
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "live", "-d", "livescore"]
+      interval: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [livescore]
+
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+    volumes:
+      - redisdata:/data
+    networks: [livescore]
+
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://live:live@postgres:5432/livescore
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    networks: [livescore]
+
+  consumer:
+    build: .
+    command: ["python", "-m", "live_score.consumer"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://live:live@postgres:5432/livescore
+      CONSUMER_NAME: consumer-1
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+    networks: [livescore]
+
+networks:
+  livescore:
+
+volumes:
+  pgdata:
+  redisdata:
