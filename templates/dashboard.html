@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Scores</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0f1720; color: #e8edf2; }
+  header { padding: 14px 24px; background: #16212e; display: flex; justify-content: space-between; }
+  header h1 { margin: 0; font-size: 20px; }
+  main { max-width: 900px; margin: 18px auto; padding: 0 14px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: #8aa0b5; margin: 22px 0 8px; }
+  .match { background: #1b2a3a; border-radius: 10px; padding: 12px 16px; margin-bottom: 8px; cursor: pointer;
+           display: grid; grid-template-columns: 70px 1fr 90px 1fr 110px; align-items: center; gap: 8px; }
+  .match:hover { background: #22364b; }
+  .match.flash { animation: flash 1.2s; }
+  @keyframes flash { from { background: #2e7d4f; } to { background: #1b2a3a; } }
+  .home { text-align: right; } .score { text-align: center; font-size: 22px; font-weight: 700; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #2b3d50; text-align: center; }
+  .badge.LIVE { background: #c62828; } .badge.HALF_TIME { background: #ef6c00; } .badge.FINISHED { background: #37474f; }
+  .cards { font-size: 12px; color: #9fb3c8; grid-column: 1 / -1; text-align: center; }
+  #timeline { background: #16212e; border-radius: 10px; padding: 12px 16px; margin-top: 14px; display: none; }
+  #timeline li { margin: 4px 0; list-style: none; }
+</style>
+</head>
+<body>
+<header><h1>Live Scores</h1><span id="conn">connecting...</span></header>
+<main>
+  <h2>Live</h2><div id="live"></div>
+  <h2>Scheduled</h2><div id="scheduled"></div>
+  <h2>Finished</h2><div id="finished"></div>
+  <div id="timeline"><b id="tl-title"></b><ul id="tl"></ul></div>
+</main>
+
+<script>
+const matches = {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const group = (m) => m.status === "SCHEDULED" ? "scheduled" : m.status === "FINISHED" ? "finished" : "live";
+
+function render(flashId) {
+  for (const g of ["live", "scheduled", "finished"]) $(g).innerHTML = "";
+  Object.values(matches).sort((a, b) => a.match_id - b.match_id).forEach((m) => {
+    const c = m.cards;
+    const el = document.createElement("div");
+    el.className = "match" + (m.match_id === flashId ? " flash" : "");
+    el.innerHTML = `<span class="badge ${m.status}">${m.status === "LIVE" ? m.minute + "'" : m.status.replace("_", " ")}</span>
+      <span class="home">${esc(m.home_team)}</span><span class="score">${esc(m.score)}</span><span>${esc(m.away_team)}</span>
+      <span></span><span class="cards">🟨 ${c.home.yellow} 🟥 ${c.home.red} &nbsp;|&nbsp; 🟨 ${c.away.yellow} 🟥 ${c.away.red}</span>`;
+    el.onclick = () => showTimeline(m);
+    $(group(m)).appendChild(el);
+  });
+}
+
+async function showTimeline(m) {
+  const r = await fetch(`/api/v1/matches/${m.match_id}/events?limit=500`);
+  const events = (await r.json()).events;
+  $("tl-title").textContent = `${m.home_team} vs ${m.away_team}`;
+  $("tl").innerHTML = events.map((e) =>
+    `<li>${e.minute}' &nbsp;${e.type.replace("_", " ")} ${e.player ? "- " + esc(e.player) + " (" + e.team + ")" : ""} &nbsp;<b>${e.score}</b></li>`).join("");
+  $("timeline").style.display = "block";
+}
+
+(async () => {
+  const r = await fetch("/api/v1/matches?limit=500");
+  (await r.json()).matches.forEach((m) => (matches[m.match_id] = m));
+  render();
+  const stream = new EventSource("/api/v1/stream");
+  stream.onopen = () => ($("conn").textContent = "live");
+  stream.onerror = () => ($("conn").textContent = "reconnecting...");
+  stream.addEventListener("match", (e) => {
+    const m = JSON.parse(e.data);
+    matches[m.match_id] = m;
+    render(m.match_id);
+  });
+})();
+</script>
+</body>
+</html>
